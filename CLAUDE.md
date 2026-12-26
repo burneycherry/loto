@@ -35,7 +35,7 @@ JavaScript は1つの即時実行関数の中にあり、外に出している�
 | 集計 | `calcFreq`（出現回数）、`calcConditions`（引っ張り・連続・末尾・合計・奇数）、`decades` / `decadeStats`（十の位の区間） |
 | 頻度帯 | `bandInfo`（帯の判定）、`bandComposition`（帯の組み合わせ）、`pickByBands` |
 | 回号の抜け | `noGaps`（隣り合う回の回号の差を調べる）、`gapLabel`、`gapBanner`（タブごとに使う範囲で警告・OKを出す） |
-| 予想 | `predictContext`（材料をまとめる）、`decadeLimits`（区間の幅）、`markPlan`（入れる・入れない数字）、`generateOne`（1口）、`generatePicks`、`regenOne`（作り直し） |
+| 予想 | `predictContext`（材料をまとめる）、`decadeLimits`（区間の幅）、`markPlan` / `markForced`（入れる・入れない数字）、`generateOne`（1口）、`generatePicks`、`regenOne`（作り直し） |
 | 画面 | `viewData` / `viewFreq` / `viewCond` / `viewPred` / `viewInfo`、`render`（毎回まるごと描き直す） |
 
 画面は状態が変わるたびに `render()` で作り直す。イベントは `document` 上の
@@ -153,6 +153,8 @@ node tools/test_app.js
 - 入れる・入れない数字の指定（v2.00、`markPlan` / `fitTargets`）も、条件を緩和するときに外さない。
   帯の判定は変えず、入れる数字をその帯の個数に数え、指定どおりに作れる帯の構成だけから選ぶ。
   作れる構成が無いときは、勝手に構成を変えずに理由を画面に出す。
+  指定だけで結果が決まる条件（連続・末尾・引っ張りの個数）は、くじを引く前に `markForced` で確定させる。
+  満たせない条件を引くと、順に外す途中で守れるはずの条件まで外れるため（v2.02）。
 - **帯は3つのまま。** 対象24回では、4本にすると帯の組み合わせの6割前後が「1回だけの実績」になり、
   実績から抽せんする仕組みがノイズを覚えるだけになる（ロト6で58%、ロト7で66%）。
   ロト7は本数字が7個あるぶん組み合わせが増えるので、増やす余地はロト6より小さい。

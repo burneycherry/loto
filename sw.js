@@ -1,4 +1,4 @@
-var APP_VERSION = '2.01';
+var APP_VERSION = '2.02';
 var CACHE_NAME = 'loto-stats-v' + APP_VERSION;
 var ASSETS = [
   './',

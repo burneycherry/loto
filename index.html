@@ -362,7 +362,7 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
 (function () {
   'use strict';
 
-  var APP_VERSION = '2.01';
+  var APP_VERSION = '2.02';
   var STORE_KEY = 'lotoStatsApp.v1';
 
   var GAMES = {
@@ -1898,6 +1898,32 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
   var AUTO_CLASH = '入れる・入れない数字の指定に合う帯の構成が、過去の実績の中にありません。'
     + '指定する数字を減らすか、帯ごとの個数を「自分で個数（幅）を決める」に切り替えてください。';
 
+  /* いまの入れる・入れない数字の指定を1つの文字列にします（予想を作ったときの指定と比べるため） */
+  function markKey() { return JSON.stringify(state.marks[state.game]); }
+
+  /*
+   * 入れる・入れない数字だけで結果が決まってしまう条件を調べます。
+   * 満たしようのない条件をくじで引くと、順番に外していく途中で、守れるはずの
+   * ほかの条件まで外れるため、先に確定させます。
+   * carry は、指定のもとで作れる引っ張りの個数だけを残した分布です。
+   */
+  function markForced(plan, prevSet, carryDist, bi, game, nDec) {
+    var ev = evalSet(plan.inc, prevSet, bi, nDec);
+    var marks = state.marks[game.key];
+    var free = Object.keys(prevSet).filter(function (n) { return !marks[n]; }).length;
+    var top = ev.carry + Math.min(game.main - plan.inc.length, free);
+    var carry = {};
+    Object.keys(carryDist).forEach(function (k) {
+      if (Number(k) >= ev.carry && Number(k) <= top) { carry[k] = carryDist[k]; }
+    });
+    return {
+      run: ev.maxRun >= 2,
+      tail: ev.tails.length > 0,
+      carry: carry,
+      carryMiss: Object.keys(carryDist).length > 0 && Object.keys(carry).length === 0
+    };
+  }
+
   /* 予想を作るための材料を1か所にまとめます（1口ずつの作り直しでも同じ材料を使います） */
   function predictContext() {
     var game = g();
@@ -1940,6 +1966,8 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
       manual: manual,
       auto: auto,
       plan: plan,
+      forced: markForced(plan, prevSet, c.carryDist, bi, game, decStats.length),
+      markKey: markKey(),
       error: error,
       decStats: decStats,
       decLim: dl.list,
@@ -1962,9 +1990,11 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
         ? ctx.manual[Math.floor(Math.random() * ctx.manual.length)]
         : sampleComposition(ctx.auto);
       if (!target) { return null; }
-      var targetCarry = state.useCarry ? sampleDist(c.carryDist, 1) : null;
-      var needConsec = state.useConsec ? (Math.random() < ctx.pConsec) : null;
-      var needTail = state.useTail ? (Math.random() < ctx.pTail) : null;
+      /* 指定のもとで作れる引っ張りの個数が実績に無いときは、引っ張りを合わせずに「緩和」と伝えます */
+      var carryMiss = state.useCarry && ctx.forced.carryMiss;
+      var targetCarry = state.useCarry && !carryMiss ? sampleDist(ctx.forced.carry, 1) : null;
+      var needConsec = state.useConsec ? (ctx.forced.run || Math.random() < ctx.pConsec) : null;
+      var needTail = state.useTail ? (ctx.forced.tail || Math.random() < ctx.pTail) : null;
       var relax = 0;
       var fresh = 0;
       while (relax <= 5) {
@@ -1981,7 +2011,7 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
           if (relax < 3 && needTail !== null && (ev.tails.length > 0) !== needTail) { continue; }
           if (relax < 2 && needConsec !== null && (ev.maxRun >= 2) !== needConsec) { continue; }
           if (relax < 1 && targetCarry !== null && ev.carry !== targetCarry) { continue; }
-          return { nums: s, ev: ev, relax: relax, target: target };
+          return { nums: s, ev: ev, relax: carryMiss ? Math.max(relax, 1) : relax, target: target, markKey: ctx.markKey };
         }
         /* 区間に合う組み合わせや、まだ出していない組み合わせが1つも出ない構成は、
            ほかの条件をゆるめても見込みがありません */
@@ -2323,9 +2353,17 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
     if (lastPicks && lastPicks.game === state.game) {
       var r = lastPicks.result;
       if (r.error) {
-        h += '<p class="note" style="color:#b91c1c">' + esc(r.error) + '</p>';
+        /* 指定を変えたあとは、前の指定についての理由を出したままにしません */
+        if (lastPicks.markKey === markKey()) {
+          h += '<p class="note" style="color:#b91c1c">' + esc(r.error) + '</p>';
+        }
       } else {
         h += '<h3 class="sub">生成結果</h3>';
+        var nowKey = markKey();
+        if (r.picks.some(function (x) { return x.markKey !== nowKey; })) {
+          h += '<p class="note" style="color:#b45309">入れる・入れない数字の指定を変える前の予想が残っています。'
+            + '「もう一度生成」を押すと、いまの指定で作り直します。</p>';
+        }
         if (r.requested && r.picks.length < r.requested) {
           h += '<p class="note" style="color:#b45309">指定した条件では' + r.picks.length + '口しか作れませんでした（'
             + r.requested + '口を指定）。条件をゆるめると増やせます。</p>';
@@ -2392,7 +2430,9 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
       + '区間の個数を絞ることが、その区間の数字の出る割合を調整することになります。</p>';
     h += '<h3 class="sub">6. 入れる数字・入れない数字を守る（指定したときだけ）</h3>';
     h += '<p class="note">入れる数字は、その数字がある帯の個数に数えて先に置き、残りを帯の中から等確率で選びます。'
-      + '入れない数字は候補から外します。帯の分け方は変えず、指定どおりに作れる帯の構成だけを使います。</p>';
+      + '入れない数字は候補から外します。帯の分け方は変えず、指定どおりに作れる帯の構成だけを使います。'
+      + '入れる数字の中に連続や末尾の一致があるときは、4の連続・末尾はくじを引かずに「あり」とし、'
+      + '引っ張りの個数は、指定のもとで作れる個数の中から抽せんします。</p>';
     h += '<h3 class="sub">7. 正直なところ</h3>';
     h += '<p class="note">やっているのは「過去の当せん番号と似た<b>形</b>の組み合わせを作る」ことだけです。'
       + '抽せんは毎回独立した事象なので、<b>この操作で当せん確率は上がりません</b>（どの組み合わせも確率は同じです）。'
@@ -2426,6 +2466,7 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
       + 'どの組み合わせも当せん確率は同じです。</p>';
     h += '<h3 class="sub">バージョン履歴</h3>';
     h += '<table class="tb"><thead><tr><th class="l">版</th><th class="l">内容</th></tr></thead><tbody>';
+    h += '<tr><td class="l">v2.02</td><td class="l">入れる・入れない数字の指定によって、守れるはずの引っ張りなどの条件まで外れることがあったのを直しました。指定を変えたあとに前の予想が残っているときは、その旨を表示します。</td></tr>';
     h += '<tr><td class="l">v2.01</td><td class="l">バージョン番号の付け方の説明を、実際の付け方に合わせました。</td></tr>';
     h += '<tr><td class="l">v2.00</td><td class="l">予想に入れる数字と入れない数字を選べるようにしました。予想タブで「入れる」「入れない」を選んで数字をタップします。入れる数字はすべての口に入り、入れない数字はどの口にも入りません。ロト6とロト7で別々に保存します。</td></tr>';
     h += '<tr><td class="l">v1.90</td><td class="l">「JSON書き出し」「CSV書き出し」で保存したファイルを取り込めるようにしました。データタブの「JSON・CSVファイルを選ぶ」から選ぶか、中身を貼り付けエリアに貼って「取り込む」。取り込みはこれまでどおり追加のみで、ロト6とロト7のファイルを取り違えたときは取り込まずに伝えます。</td></tr>';
@@ -2564,7 +2605,7 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
       var res = generatePicks();
       if (!res) { alert('予想には2回分以上のデータが必要です。'); return; }
       if (res.error) {
-        lastPicks = { game: state.game, result: res };
+        lastPicks = { game: state.game, result: res, markKey: markKey() };
         render();
         return;
       }

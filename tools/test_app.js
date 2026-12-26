@@ -914,6 +914,52 @@ has('区間の上限と両立しないときは理由を出す',
 has('区間の下限と両立しないときは理由を出す',
   withWide({ rangeMode: 'manual', dec4Min: 1, marks: marksOf([40, 41, 42, 43], 'out') }).text(), '40台は下限が1個ですが、入れない数字を除くと0個しか残りません');
 
+console.log('指定で決まる条件と、指定を変えたあとの表示');
+/* 前回と前々回は同じ番号が1個（引っ張り1個）だけの、動作確認用の作り物の並び。当せん番号ではない */
+var FAKE = [
+  { no: 4, date: '', main: [1, 9, 17, 25, 33, 41], bonus: [2] },
+  { no: 3, date: '', main: [1, 8, 16, 24, 32, 40], bonus: [3] },
+  { no: 2, date: '', main: [2, 8, 15, 23, 31, 39], bonus: [4] },
+  { no: 1, date: '', main: [2, 7, 14, 22, 30, 38], bonus: [5] }
+];
+function forcedRun(nums, kind, on) {
+  /* 前回の数字はすべて加熱帯なので、加熱0個の構成では引っ張り1個を作れない。1個以上にしておく */
+  var o = { bandHotMin: 1, marks: marksOf(nums, kind), data: { loto6: FAKE, loto7: [] } };
+  on.forEach(function (k) { o[k] = true; });
+  return withWide(o);
+}
+function relaxedCount(v) {
+  var n = 0;
+  for (var i = 0; i < 10; i++) {
+    v.click({ 'data-act': 'gen' });
+    n += v.text().split('条件を一部緩和|').length - 1;
+  }
+  return n;
+}
+/* 実績は「連続なし」だけなので、直す前は 11・12 を入れるとすべての口で引っ張りまで外れていた */
+var fr = forcedRun([11, 12], 'in', ['useCarry', 'useConsec']);
+check('連続する数字を入れても緩和にならない', relaxedCount(fr), 0);
+check('連続する数字を入れても引っ張りは実績どおり', fr.text().split('引っ張り 1個 ／').length - 1, 10);
+check('末尾が同じ数字を入れても緩和にならない',
+  relaxedCount(forcedRun([3, 13], 'in', ['useCarry', 'useTail'])), 0);
+check('作れる引っ張りの個数が実績に無いときは緩和と伝える',
+  relaxedCount(forcedRun([1, 9, 17, 25, 33, 41], 'out', ['useCarry'])), 100);
+
+var OLD = '指定を変える前の予想が残っています';
+var st = withWide({});
+check('生成した直後は注意を出さない', st.text().indexOf(OLD), -1);
+st.click({ 'data-act': 'mark', 'data-n': '7' });
+has('指定を変えると、前の予想が残っていると伝える', st.text(), OLD);
+st.click({ 'data-act': 'regen', 'data-i': '0' });
+has('1口だけ作り直しても、ほかの口が古ければ伝える', st.text(), OLD);
+st.click({ 'data-act': 'gen' });
+check('生成し直すと注意が消える', st.text().indexOf(OLD), -1);
+var CLASH = '入れない数字が多すぎて、6個を選べません';
+var se = withWide({ marks: marksOf(most, 'out') });
+check('作れない理由は指定の欄と結果の両方に出る', se.text().split(CLASH).length - 1, 2);
+se.click({ 'data-act': 'mark-clear' });
+check('指定を外すと作れない理由が消える', se.text().indexOf(CLASH), -1);
+
 console.log('ロト7の区間（30台まで）');
 /* 第695回〜第692回のロト7当せん番号（利用者が画面から取り込んだもの） */
 var REAL7 = [
