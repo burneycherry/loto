@@ -202,6 +202,27 @@ label.fld { display: block; font-size: 12px; font-weight: 600; color: #47546b; m
   border-color: #1d4ed8;
   color: #ffffff;
 }
+.numgrid { display: grid; grid-template-columns: repeat(7, 1fr); grid-gap: 5px; margin: 8px 0; }
+button.num {
+  appearance: none;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  height: 44px;
+  padding: 0;
+  border-radius: 9px;
+  border: 1px solid #d7deea;
+  background: #eef2f8;
+  color: #1f2937;
+  touch-action: manipulation;
+}
+button.num em { display: block; font-size: 10px; font-style: normal; font-weight: 600; }
+button.num.in { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
+button.num.out { background: #ffffff; border-color: #b91c1c; color: #b91c1c; }
+.markmode { display: flex; gap: 6px; margin-top: 8px; }
+.markmode button.btn { flex: 1; margin: 0; touch-action: manipulation; }
 table.tb { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
 table.tb th, table.tb td {
   border-bottom: 1px solid #e6ebf2;
@@ -316,6 +337,9 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
   .chip.h1 { background: #12315e; border-color: #1c467f; color: #cbe0ff; }
   .chip.h0 { background: #161d28; border-color: #263041; color: #7f8ca0; }
   .chip.pick { background: #2563eb; border-color: #2563eb; color: #ffffff; }
+  button.num { background: #1b2432; border-color: #2c3746; color: #dde5ef; }
+  button.num.in { background: #2563eb; border-color: #2563eb; color: #ffffff; }
+  button.num.out { background: #101722; border-color: #a33a3a; color: #f28b8b; }
   table.tb th { background: #182130; color: #9fb0c7; }
   table.tb th, table.tb td { border-bottom-color: #232d3c; }
   .scroll { border-color: #26303f; }
@@ -338,7 +362,7 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
 (function () {
   'use strict';
 
-  var APP_VERSION = '1.90';
+  var APP_VERSION = '2.00';
   var STORE_KEY = 'lotoStatsApp.v1';
 
   var GAMES = {
@@ -381,6 +405,8 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
     useSum: true,
     useOdd: true,
     pasteOrder: 'auto',
+    /* 予想に入れる数字（in）と入れない数字（out）。ロト6とロト7で別々に持ちます */
+    marks: { loto6: {}, loto7: {} },
     data: { loto6: [], loto7: [] }
   };
 
@@ -398,6 +424,7 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
 
   var pasteText = '';
   var lastPicks = null;
+  var markMode = 'in';
 
   function $(id) { return document.getElementById(id); }
   function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -450,6 +477,7 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
         useSum: state.useSum,
         useOdd: state.useOdd,
         pasteOrder: state.pasteOrder,
+        marks: state.marks,
         data: state.data
       }));
     } catch (e) { /* 保存できない環境では無視 */ }
@@ -482,6 +510,13 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
           state[old[i][2]] = typeof o[old[i][2]] === 'number' ? o[old[i][2]] : o[old[i][0]];
         }
       }
+      ['loto6', 'loto7'].forEach(function (k) {
+        var m = o.marks && o.marks[k];
+        if (!m) { return; }
+        for (var n = 1; n <= GAMES[k].max; n++) {
+          if (m[n] === 'in' || m[n] === 'out') { state.marks[k][n] = m[n]; }
+        }
+      });
       if (o.data) {
         if (Array.isArray(o.data.loto6)) { state.data.loto6 = o.data.loto6; }
         if (Array.isArray(o.data.loto7)) { state.data.loto7 = o.data.loto7; }
@@ -1654,8 +1689,7 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
     return { list: list, used: used, span: span, win: n, total: all.length, shortWin: shortWin, approx: approx };
   }
 
-  function sampleComposition(comp) {
-    var list = comp.list;
+  function sampleComposition(list) {
     var total = 0;
     var i;
     for (i = 0; i < list.length; i++) { total += list[i].count; }
@@ -1694,10 +1728,51 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
   }
 
   /*
+   * 入れる数字・入れない数字の指定を、帯ごとに整理します。
+   * fixed は必ず入れる数字、pool は残りの個数を選ぶ候補（入れない数字を除いたもの）です。
+   * 帯の判定そのものは変えません。
+   */
+  function markPlan(bi, game) {
+    var marks = state.marks[game.key];
+    var plan = { inc: [], exc: [], fixed: {}, pool: {}, error: null };
+    for (var b = 0; b < BANDS.length; b++) {
+      var key = BANDS[b].key;
+      plan.fixed[key] = [];
+      plan.pool[key] = [];
+      for (var i = 0; i < bi.groups[key].length; i++) {
+        var n = bi.groups[key][i];
+        if (marks[n] === 'in') { plan.fixed[key].push(n); plan.inc.push(n); }
+        else if (marks[n] === 'out') { plan.exc.push(n); }
+        else { plan.pool[key].push(n); }
+      }
+    }
+    plan.inc.sort(asc);
+    plan.exc.sort(asc);
+    if (plan.inc.length > game.main) {
+      plan.error = '入れる数字が' + plan.inc.length + '個あり、本数字の個数（' + game.main + '個）を超えています。';
+    } else if (game.max - plan.exc.length < game.main) {
+      plan.error = '入れない数字が多すぎて、' + game.main + '個を選べません。';
+    }
+    return plan;
+  }
+
+  /* 入れる・入れない数字の指定を守ったまま作れる帯の構成だけを残します */
+  function fitTargets(list, plan) {
+    return list.filter(function (t) {
+      for (var b = 0; b < BANDS.length; b++) {
+        var key = BANDS[b].key;
+        var fixed = plan.fixed[key].length;
+        if (t[key] < fixed || t[key] > fixed + plan.pool[key].length) { return false; }
+      }
+      return true;
+    });
+  }
+
+  /*
    * 自分で決めた範囲の中から、合計が本数字の個数になる組み合わせを全部並べます。
    * 帯の数字の個数を超える組み合わせは、選びようがないので外します。
    */
-  function manualTargets(bi, game) {
+  function manualTargets(bi, game, plan) {
     var lim = {};
     var b;
     for (b = 0; b < BANDS.length; b++) {
@@ -1727,6 +1802,12 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
       return { list: [], error: 'いまの帯は加熱帯' + lim.hot.pool + '個・標準帯' + lim.mid.pool
         + '個・低頻度帯' + lim.cold.pool + '個です。この中では、指定した範囲で' + game.main + '個そろう組み合わせがありません。' };
     }
+    list = fitTargets(list, plan);
+    if (list.length === 0) {
+      return { list: [], error: '入れる・入れない数字の指定と、帯ごとの個数の指定が両立しません（入れる数字は加熱帯'
+        + plan.fixed.hot.length + '個・標準帯' + plan.fixed.mid.length + '個・低頻度帯' + plan.fixed.cold.length
+        + '個）。どちらかを見直してください。' };
+    }
     return { list: list, error: null };
   }
 
@@ -1734,7 +1815,7 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
    * 十の位の区間ごとの個数の下限・上限を決めます。指定しないときは list が null。
    * 「過去にあった範囲」は対象期間で実際に出た最小〜最大、「自分で決める」は選んだ幅です。
    */
-  function decadeLimits(stats, game) {
+  function decadeLimits(stats, game, plan) {
     if (state.rangeMode !== 'auto' && state.rangeMode !== 'manual') { return { list: null, error: null }; }
     var list = [];
     var sumLo = 0;
@@ -1752,6 +1833,14 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
         if (lo > hi) {
           return { list: null, error: stats[d].dec.label + 'は下限（' + lo + '個）が上限（' + hi + '個）を超えています。' };
         }
+      }
+      var fixed = decadeCounts(plan.inc, stats.length)[d];
+      var usable = stats[d].dec.size - decadeCounts(plan.exc, stats.length)[d];
+      if (fixed > hi) {
+        return { list: null, error: stats[d].dec.label + 'は上限が' + hi + '個ですが、入れる数字が' + fixed + '個あります。' };
+      }
+      if (usable < lo) {
+        return { list: null, error: stats[d].dec.label + 'は下限が' + lo + '個ですが、入れない数字を除くと' + usable + '個しか残りません。' };
       }
       list.push({ lo: lo, hi: hi });
       sumLo += lo;
@@ -1773,14 +1862,15 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
     return true;
   }
 
-  /* 指定された帯の構成どおりに、帯の中から等確率で数字を選びます */
-  function pickByBands(bi, target) {
+  /* 入れる数字を先に置き、残りを帯の構成どおりに、帯の中から等確率で選びます */
+  function pickByBands(plan, target) {
     var out = [];
     for (var b = 0; b < BANDS.length; b++) {
       var key = BANDS[b].key;
-      var need = target[key];
-      var pool = bi.groups[key].slice();
-      if (pool.length < need) { return null; }
+      var need = target[key] - plan.fixed[key].length;
+      var pool = plan.pool[key].slice();
+      if (need < 0 || pool.length < need) { return null; }
+      out = out.concat(plan.fixed[key]);
       for (var k = 0; k < need; k++) {
         var idx = Math.floor(Math.random() * pool.length);
         out.push(pool[idx]);
@@ -1805,6 +1895,9 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
     };
   }
 
+  var AUTO_CLASH = '入れる・入れない数字の指定に合う帯の構成が、過去の実績の中にありません。'
+    + '指定する数字を減らすか、帯ごとの個数を「自分で個数（幅）を決める」に切り替えてください。';
+
   /* 予想を作るための材料を1か所にまとめます（1口ずつの作り直しでも同じ材料を使います） */
   function predictContext() {
     var game = g();
@@ -1822,14 +1915,19 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
     }
 
     var manual = null;
-    var error = null;
+    var auto = null;
+    var plan = markPlan(bi, game);
+    var error = plan.error;
     if (state.bandMode === 'manual') {
-      var mt = manualTargets(bi, game);
-      error = mt.error;
+      var mt = manualTargets(bi, game, plan);
+      if (!error) { error = mt.error; }
       manual = mt.list;
+    } else {
+      auto = fitTargets(comp.list, plan);
+      if (!error && comp.list.length > 0 && auto.length === 0) { error = AUTO_CLASH; }
     }
     var decStats = decadeStats(win, game);
-    var dl = decadeLimits(decStats, game);
+    var dl = decadeLimits(decStats, game, plan);
     if (!error && dl.error) { error = dl.error; }
 
     return {
@@ -1840,6 +1938,8 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
       prev: prev,
       prevSet: prevSet,
       manual: manual,
+      auto: auto,
+      plan: plan,
       error: error,
       decStats: decStats,
       decLim: dl.list,
@@ -1860,31 +1960,32 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
       guard += 1;
       var target = ctx.manual
         ? ctx.manual[Math.floor(Math.random() * ctx.manual.length)]
-        : sampleComposition(ctx.comp);
+        : sampleComposition(ctx.auto);
       if (!target) { return null; }
       var targetCarry = state.useCarry ? sampleDist(c.carryDist, 1) : null;
       var needConsec = state.useConsec ? (Math.random() < ctx.pConsec) : null;
       var needTail = state.useTail ? (Math.random() < ctx.pTail) : null;
       var relax = 0;
-      var decPass = 0;
+      var fresh = 0;
       while (relax <= 5) {
         for (var t = 0; t < 2500; t++) {
-          var s = pickByBands(ctx.bi, target);
+          var s = pickByBands(ctx.plan, target);
           if (!s) { break; }
+          if (seen[s.join('-')]) { continue; }
           var ev = evalSet(s, ctx.prevSet, ctx.bi, ctx.nDec);
           /* 十の位の区間は利用者の指定なので、帯の構成と同じくゆるめません */
           if (ctx.decLim && !decadeOk(ev.decs, ctx.decLim)) { continue; }
-          decPass += 1;
+          fresh += 1;
           if (relax < 5 && state.useSum && (ev.sum < ctx.sumLo || ev.sum > ctx.sumHi)) { continue; }
           if (relax < 4 && state.useOdd && (ev.odd < c.oddMin || ev.odd > c.oddMax)) { continue; }
           if (relax < 3 && needTail !== null && (ev.tails.length > 0) !== needTail) { continue; }
           if (relax < 2 && needConsec !== null && (ev.maxRun >= 2) !== needConsec) { continue; }
           if (relax < 1 && targetCarry !== null && ev.carry !== targetCarry) { continue; }
-          if (seen[s.join('-')]) { continue; }
           return { nums: s, ev: ev, relax: relax, target: target };
         }
-        /* 区間に合う組み合わせが1つも出ない構成は、ほかの条件をゆるめても見込みがありません */
-        if (ctx.decLim && decPass === 0) { break; }
+        /* 区間に合う組み合わせや、まだ出していない組み合わせが1つも出ない構成は、
+           ほかの条件をゆるめても見込みがありません */
+        if (fresh === 0) { break; }
         relax += 1;
       }
     }
@@ -1919,7 +2020,7 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
     if (picks.length === 0 && ctx.decLim) {
       return {
         error: '十の位の区間の指定と、頻度帯の個数などの条件を同時に満たす組み合わせが見つかりませんでした。'
-          + '区間の幅を広げるか、帯の個数を見直してください。',
+          + '区間の幅を広げるか、帯の個数や、入れる・入れない数字を見直してください。',
         bi: ctx.bi, comp: ctx.comp
       };
     }
@@ -2074,6 +2175,42 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
     return h;
   }
 
+  /* 入れる数字・入れない数字を選ぶ欄 */
+  function markCard(plan, comp, game) {
+    var marks = state.marks[game.key];
+    var h = '<h3 class="sub">入れる数字・入れない数字</h3>';
+    h += '<p class="note">どちらを選ぶか決めてから、数字をタップします。もう一度タップすると外れます。</p>';
+    h += '<div class="markmode">'
+      + '<button class="btn' + (markMode === 'in' ? '' : ' gray') + '" data-act="mark-mode" data-m="in" aria-pressed="'
+      + (markMode === 'in') + '">○ 入れる</button>'
+      + '<button class="btn' + (markMode === 'out' ? '' : ' gray') + '" data-act="mark-mode" data-m="out" aria-pressed="'
+      + (markMode === 'out') + '">× 入れない</button></div>';
+    h += '<div class="numgrid">';
+    for (var n = 1; n <= game.max; n++) {
+      var m = marks[n];
+      h += '<button class="num' + (m ? ' ' + m : '') + '" data-act="mark" data-n="' + n + '" aria-label="' + n
+        + (m === 'in' ? ' 入れる' : (m === 'out' ? ' 入れない' : ' 指定なし')) + '">' + pad2(n)
+        + (m ? '<em>' + (m === 'in' ? '○' : '×') + '</em>' : '') + '</button>';
+    }
+    h += '</div>';
+    h += '<p class="note">入れる（' + plan.inc.length + '個）: ' + (plan.inc.length ? plan.inc.map(pad2).join(' ') : 'なし')
+      + '<br>入れない（' + plan.exc.length + '個）: ' + (plan.exc.length ? plan.exc.map(pad2).join(' ') : 'なし') + '</p>';
+    if (plan.inc.length + plan.exc.length === 0) { return h; }
+    h += '<div style="margin-top:6px"><button class="mini" data-act="mark-clear">指定をすべて外す</button></div>';
+    var err = plan.error;
+    if (!err && state.bandMode !== 'manual' && comp.list.length > 0) {
+      var ok = fitTargets(comp.list, plan).length;
+      if (ok === 0) { err = AUTO_CLASH; }
+      else if (ok < comp.list.length) {
+        h += '<p class="note">過去にあった帯の構成' + comp.list.length + '通りのうち、この指定で作れる'
+          + ok + '通りから抽せんします。</p>';
+      }
+    }
+    if (err) { h += '<p class="note" style="color:#b91c1c">' + esc(err) + '</p>'; }
+    h += '<p class="note">入れる数字はすべての口に入ります。どの数字を選んでも当せん確率は変わりません。</p>';
+    return h;
+  }
+
   function viewPred() {
     var game = g();
     var win = windowDraws();
@@ -2086,6 +2223,8 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
       return h;
     }
     var bi = bandInfo(win, game);
+
+    var plan = markPlan(bi, game);
 
     h += '<h3 class="sub">いまの頻度帯</h3>';
     h += bandSummary(bi, game);
@@ -2110,7 +2249,7 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
         h += '<div style="flex:1 1 100px">' + countSelect(BANDS[m].max, game) + '</div>';
         h += '</div>';
       }
-      var mt = manualTargets(bi, game);
+      var mt = manualTargets(bi, game, plan);
       if (mt.error) {
         h += '<p class="note" style="color:#b91c1c">' + esc(mt.error) + '</p>';
       } else {
@@ -2149,7 +2288,7 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
         h += '<div style="flex:1 1 100px">' + decSelect('dec' + dm + 'Max', cap) + '</div>';
         h += '</div>';
       }
-      var dlP = decadeLimits(decStatsP, game);
+      var dlP = decadeLimits(decStatsP, game, plan);
       if (dlP.error) {
         h += '<p class="note" style="color:#b91c1c">' + esc(dlP.error) + '</p>';
       } else {
@@ -2161,6 +2300,8 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
     } else {
       h += '<p class="note">区間の個数は見ません。上の表は目安として出しています。</p>';
     }
+
+    h += markCard(plan, comp, game);
 
     h += '<h3 class="sub">その他の設定</h3>';
     h += '<div class="row2">';
@@ -2243,13 +2384,16 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
       + '<tr><td class="l">奇数の個数</td><td class="l">②の最小〜最大の範囲に収めます</td></tr>'
       + '</tbody></table>';
     h += '<p class="note">見つからないときは、引っ張り → 連続 → 末尾 → 奇数 → 合計 の順に条件を外して探します。'
-      + '外したときは「条件を一部緩和」と表示します。帯の構成と、十の位の区間の指定は外しません。</p>';
+      + '外したときは「条件を一部緩和」と表示します。帯の構成、十の位の区間の指定、入れる・入れない数字の指定は外しません。</p>';
     h += '<h3 class="sub">5. 十の位の区間に合わせる（指定したときだけ）</h3>';
     h += '<p class="note">一桁台・10台・20台…の区間ごとに、本数字が何個入るかの幅を決められます。'
       + '「過去にあった範囲」は対象期間で実際に出た最小〜最大の個数、「自分で決める」は選んだ幅です。'
       + '選んだ組み合わせが幅に入らなければ選び直します。帯の中は等確率のままなので、'
       + '区間の個数を絞ることが、その区間の数字の出る割合を調整することになります。</p>';
-    h += '<h3 class="sub">6. 正直なところ</h3>';
+    h += '<h3 class="sub">6. 入れる数字・入れない数字を守る（指定したときだけ）</h3>';
+    h += '<p class="note">入れる数字は、その数字がある帯の個数に数えて先に置き、残りを帯の中から等確率で選びます。'
+      + '入れない数字は候補から外します。帯の分け方は変えず、指定どおりに作れる帯の構成だけを使います。</p>';
+    h += '<h3 class="sub">7. 正直なところ</h3>';
     h += '<p class="note">やっているのは「過去の当せん番号と似た<b>形</b>の組み合わせを作る」ことだけです。'
       + '抽せんは毎回独立した事象なので、<b>この操作で当せん確率は上がりません</b>（どの組み合わせも確率は同じです）。'
       + '買い方の手がかりとしてお使いください。購入は自己責任でお願いします。</p>';
@@ -2282,6 +2426,7 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
       + 'どの組み合わせも当せん確率は同じです。</p>';
     h += '<h3 class="sub">バージョン履歴</h3>';
     h += '<table class="tb"><thead><tr><th class="l">版</th><th class="l">内容</th></tr></thead><tbody>';
+    h += '<tr><td class="l">v2.00</td><td class="l">予想に入れる数字と入れない数字を選べるようにしました。予想タブで「入れる」「入れない」を選んで数字をタップします。入れる数字はすべての口に入り、入れない数字はどの口にも入りません。ロト6とロト7で別々に保存します。</td></tr>';
     h += '<tr><td class="l">v1.90</td><td class="l">「JSON書き出し」「CSV書き出し」で保存したファイルを取り込めるようにしました。データタブの「JSON・CSVファイルを選ぶ」から選ぶか、中身を貼り付けエリアに貼って「取り込む」。取り込みはこれまでどおり追加のみで、ロト6とロト7のファイルを取り違えたときは取り込まずに伝えます。</td></tr>';
     h += '<tr><td class="l">v1.81</td><td class="l">回号の抜けの判定を見直しました。条件確率タブと予想タブは、引っ張りの比較や頻度帯の判定に集計対象より前の回も使うため、その範囲まで抜けを確かめます。抜けと件数不足が重なったときは両方を伝え、同じ回号が2件あるときも警告します。</td></tr>';
     h += '<tr><td class="l">v1.80</td><td class="l">回号の抜けを確かめるようにしました。集計対象の中で回が飛んでいると（第100回と第102回があって第101回が無いなど）警告し、選んだ回数分が連続して揃っていれば「OK」と表示します。取り込んだときにも抜けを伝えます。</td></tr>';
@@ -2434,6 +2579,23 @@ code.sm { background: #f1f5f9; border-radius: 5px; padding: 1px 5px; font-size: 
       if (regenOne(ri)) { render(); }
       else { alert('条件に合う組み合わせを作れませんでした。条件を減らしてください。'); }
     }
+    else if (act === 'mark-mode') { markMode = t.getAttribute('data-m'); render(); }
+    else if (act === 'mark') {
+      var mk = state.marks[state.game];
+      var mn = parseInt(t.getAttribute('data-n'), 10);
+      if (mk[mn] === markMode) { delete mk[mn]; }
+      else {
+        var inCount = Object.keys(mk).filter(function (k) { return mk[k] === 'in'; }).length;
+        if (markMode === 'in' && inCount >= g().main) {
+          alert('入れる数字は' + g().main + '個までです。');
+          return;
+        }
+        mk[mn] = markMode;
+      }
+      save();
+      render();
+    }
+    else if (act === 'mark-clear') { state.marks[state.game] = {}; save(); render(); }
     else if (act === 'copy') { copyPicks(); }
   });
 

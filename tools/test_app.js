@@ -841,6 +841,79 @@ check('選択欄の値は数として保存する', JSON.parse(sel.store['lotoSt
 check('40台は4個までしか選べない',
   (sel.html().match(/<select data-set="dec4Max">[\s\S]*?<\/select>/) || [''])[0].split('<option').length - 1, 5);
 
+console.log('入れる数字・入れない数字');
+function hasNum(set, n) { return set.split(' ').map(Number).indexOf(n) >= 0; }
+function savedMarks(v) { return JSON.parse(v.store['lotoStatsApp.v1']).marks; }
+var mk = predBoot({});
+mk.click({ 'data-act': 'mark', 'data-n': '7' });
+mk.click({ 'data-act': 'mark', 'data-n': '26' });
+mk.click({ 'data-act': 'mark-mode', 'data-m': 'out' });
+var outs = [1, 2, 3, 4, 5, 10, 20, 30, 40, 43];
+outs.forEach(function (n) { mk.click({ 'data-act': 'mark', 'data-n': String(n) }); });
+has('入れる数字を表示', mk.text(), '入れる（2個）: 07 26');
+has('入れない数字を表示', mk.text(), '入れない（10個）: 01 02 03 04 05 10 20 30 40 43');
+function marksKept(v) {
+  var sets = setsOf(v);
+  return sets.length === 10 && sets.every(function (x) {
+    return hasNum(x, 7) && hasNum(x, 26) && !outs.some(function (n) { return hasNum(x, n); })
+      && Object.keys(x.split(' ').reduce(function (o, n) { o[n] = 1; return o; }, {})).length === 6;
+  });
+}
+var keptAll = true;
+for (var mr = 0; mr < 20; mr++) {
+  mk.click({ 'data-act': 'gen' });
+  if (!marksKept(mk)) { keptAll = false; }
+}
+check('200口すべてで指定を守る', keptAll, true);
+mk.click({ 'data-act': 'regen', 'data-i': '4' });
+check('作り直しても指定を守る', marksKept(mk), true);
+['useCarry', 'useConsec', 'useTail', 'useSum', 'useOdd'].forEach(function (k) { mk.set(k, true, 'checkbox'); });
+mk.click({ 'data-act': 'gen' });
+check('ほかの条件を合わせても（緩和しても）指定を守る', marksKept(mk), true);
+
+var mk2 = boot({ saved: JSON.parse(mk.store['lotoStatsApp.v1']) });
+mk2.click({ 'data-act': 'tab', 'data-t': 'pred' });
+has('開き直しても指定が残る', mk2.text(), '入れる（2個）: 07 26');
+mk2.click({ 'data-act': 'mark', 'data-n': '7' });
+check('もう一度タップすると外れる', typeof savedMarks(mk2).loto6[7], 'undefined');
+mk2.click({ 'data-act': 'mark-mode', 'data-m': 'out' });
+mk2.click({ 'data-act': 'mark', 'data-n': '26' });
+check('入れる数字を入れないに切り替えられる', savedMarks(mk2).loto6[26], 'out');
+check('ロト7には影響しない', savedMarks(mk2).loto7, {});
+mk2.click({ 'data-act': 'mark-clear' });
+check('すべて外せる', savedMarks(mk2).loto6, {});
+
+function marksOf(nums, kind) {
+  var o = {};
+  nums.forEach(function (n) { o[n] = kind; });
+  return { loto6: o, loto7: {} };
+}
+var wide = { bandMode: 'manual', bandHotMin: 0, bandHotMax: 6, bandMidMin: 0, bandMidMax: 6, bandColdMin: 0, bandColdMax: 6 };
+function withWide(extra) {
+  var o = {};
+  var k;
+  for (k in wide) { o[k] = wide[k]; }
+  for (k in extra) { o[k] = extra[k]; }
+  return predBoot(o);
+}
+var full = withWide({ marks: marksOf([1, 2, 3, 4, 5, 6], 'in') });
+check('6個すべて指定すると1口だけできる', setsOf(full), ['01 02 03 04 05 06']);
+has('口数が足りない理由を出す', full.text(), '1口しか作れませんでした');
+full.click({ 'data-act': 'mark', 'data-n': '7' });
+check('入れる数字は本数字の個数まで', full.calls.indexOf('[alert] 入れる数字は6個までです。') >= 0, true);
+check('超えた分は保存しない', Object.keys(JSON.parse(full.store['lotoStatsApp.v1'] || '{"marks":{"loto6":{}}}').marks.loto6).indexOf('7'), -1);
+
+var most = [];
+for (var mo = 1; mo <= 38; mo++) { most.push(mo); }
+has('入れない数字が多すぎると理由を出す', withWide({ marks: marksOf(most, 'out') }).text(), '入れない数字が多すぎて、6個を選べません');
+/* 26 は加熱帯なので、加熱0個の指定とは両立しない */
+has('帯の個数と両立しないときは理由を出す',
+  withWide({ bandHotMax: 0, marks: marksOf([26], 'in') }).text(), '帯ごとの個数の指定が両立しません');
+has('区間の上限と両立しないときは理由を出す',
+  withWide({ rangeMode: 'manual', dec4Max: 0, marks: marksOf([41], 'in') }).text(), '40台は上限が0個ですが、入れる数字が1個あります');
+has('区間の下限と両立しないときは理由を出す',
+  withWide({ rangeMode: 'manual', dec4Min: 1, marks: marksOf([40, 41, 42, 43], 'out') }).text(), '40台は下限が1個ですが、入れない数字を除くと0個しか残りません');
+
 console.log('ロト7の区間（30台まで）');
 /* 第695回〜第692回のロト7当せん番号（利用者が画面から取り込んだもの） */
 var REAL7 = [
